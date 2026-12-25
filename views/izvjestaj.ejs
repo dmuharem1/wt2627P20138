@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="bs">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="EcoTrack izvještaj potrošnje i emisije CO2.">
+    <title>EcoTrack - Izvještaj</title>
+    <link rel="stylesheet" href="/css/style.css">
+</head>
+
+<body>
+    <header class="app-header">
+        <section class="brand">
+            <h1>EcoTrack</h1>
+            <p>Praćenje ekološkog efekta kompanija</p>
+        </section>
+
+        <nav aria-label="Glavna navigacija">
+            <ul>
+                <li><a href="/">Početna</a></li>
+                <li><a href="/izvjestaj">Izvještaj</a></li>
+            </ul>
+        </nav>
+    </header>
+
+    <main class="app-layout">
+        <section class="workspace">
+            <section class="overview">
+                <h2>Izvještaj ekološkog efekta</h2>
+                <p>Zbirni prikaz potrošnje energenata, emisije CO2 i detektovanih anomalija.</p>
+
+                <section class="dashboard-cards" aria-label="Sažetak izvještaja">
+                    <article class="dashboard-card">
+                        <h3>Ukupna emisija CO2</h3>
+                        <p class="card-value"><%= ukupnaEmisija.toFixed(2) %> kg</p>
+                        <p class="card-description">Faktori: struja 0.5, plin 2.0, voda 0.001.</p>
+                    </article>
+
+                    <article class="dashboard-card">
+                        <h3>Ukupno mjerenja</h3>
+                        <p class="card-value"><%= ukupnoMjerenja %></p>
+                        <p class="card-description">Broj evidentiranih mjerenja u sistemu.</p>
+                    </article>
+
+                    <article class="dashboard-card">
+                        <h3>Broj incidenata</h3>
+                        <p class="card-value"><%= brojIncidenata %></p>
+                        <p class="card-description">Mjerenja sa oznakom incident: true.</p>
+                    </article>
+
+                    <article class="dashboard-card">
+                        <h3>Detektovane anomalije</h3>
+                        <p class="card-value"><%= anomalije.length %></p>
+                        <p class="card-description">Incidenti i količine veće od 3x prosjeka.</p>
+                    </article>
+                </section>
+            </section>
+
+            <section class="history-section">
+                <h2>Statistika po energentu</h2>
+
+                <% if (statistikaPoEnergentu.length === 0) { %>
+                    <p>Nema evidentiranih mjerenja za prikaz statistike.</p>
+                <% } else { %>
+                    <section class="table-container" aria-label="Statistika po energentu">
+                        <table>
+                            <caption>Pregled osnovnih statističkih vrijednosti po energentu</caption>
+                            <thead>
+                                <tr>
+                                    <th scope="col">Energent</th>
+                                    <th scope="col">Jedinica</th>
+                                    <th scope="col">Broj</th>
+                                    <th scope="col">Ukupno</th>
+                                    <th scope="col">Prosjek</th>
+                                    <th scope="col">Minimum</th>
+                                    <th scope="col">Maksimum</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <% statistikaPoEnergentu.forEach(function (s) { %>
+                                    <tr>
+                                        <td><%= formatirajEnergent(s.energent) %></td>
+                                        <td><%= s.jedinica %></td>
+                                        <td><%= s.broj %></td>
+                                        <td><%= s.ukupno.toFixed(2) %></td>
+                                        <td><%= s.prosjek.toFixed(2) %></td>
+                                        <td><%= s.min.toFixed(2) %></td>
+                                        <td><%= s.max.toFixed(2) %></td>
+                                    </tr>
+                                <% }); %>
+                            </tbody>
+                        </table>
+                    </section>
+                <% } %>
+            </section>
+
+            <section class="history-section">
+                <h2>Anomalije</h2>
+
+                <% if (anomalije.length === 0) { %>
+                    <p>Nema detektovanih anomalija.</p>
+                <% } else { %>
+                    <section class="table-container" aria-label="Tabela anomalija">
+                        <table>
+                            <caption>Incidenti i mjerenja veća od 3x prosjeka za dati energent</caption>
+                            <thead>
+                                <tr>
+                                    <th scope="col">ID</th>
+                                    <th scope="col">Datum</th>
+                                    <th scope="col">Energent</th>
+                                    <th scope="col">Potrošnja</th>
+                                    <th scope="col">Razlog</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <% anomalije.forEach(function (a) { %>
+                                    <tr data-id="<%= a.id %>">
+                                        <td><%= a.id %></td>
+                                        <td><%= formatirajDatumZaPrikaz(a.datum) %></td>
+                                        <td><%= formatirajEnergent(a.energent) %></td>
+                                        <td><%= Number(a.kolicina).toFixed(2) %> <%= a.jedinica %></td>
+                                        <td><%= a.razlog %></td>
+                                    </tr>
+                                <% }); %>
+                            </tbody>
+                        </table>
+                    </section>
+                <% } %>
+            </section>
+
+            <section class="history-section">
+                <h2>Sva mjerenja (od najnovijeg ka najstarijem)</h2>
+
+                <% if (sortiranaMjerenja.length === 0) { %>
+                    <p>Nema evidentiranih mjerenja.</p>
+                <% } else { %>
+                    <section class="table-container" aria-label="Sortirana lista mjerenja">
+                        <table>
+                            <caption>Lista mjerenja sortirana po datumu silazno</caption>
+                            <thead>
+                                <tr>
+                                    <th scope="col">ID</th>
+                                    <th scope="col">Datum</th>
+                                    <th scope="col">Energent</th>
+                                    <th scope="col">Potrošnja</th>
+                                    <th scope="col">Jedinica</th>
+                                    <th scope="col">CO2 emisija</th>
+                                    <th scope="col">Incident</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <% sortiranaMjerenja.forEach(function (m) { %>
+                                    <tr data-id="<%= m.id %>">
+                                        <td><%= m.id %></td>
+                                        <td><%= formatirajDatumZaPrikaz(m.datum) %></td>
+                                        <td><%= formatirajEnergent(m.energent) %></td>
+                                        <td><%= Number(m.kolicina).toFixed(2) %></td>
+                                        <td><%= jedinice[m.energent] || "" %></td>
+                                        <td><%= (Number(m.kolicina) * (faktoriEmisije[m.energent] ?? 0)).toFixed(2) %> kg</td>
+                                        <td><%= m.incident ? "Da" : "Ne" %></td>
+                                    </tr>
+                                <% }); %>
+                            </tbody>
+                        </table>
+                    </section>
+                <% } %>
+            </section>
+        </section>
+    </main>
+
+    <footer class="app-footer">
+        <p>&copy; 2026 EcoTrack. Sva prava zadržana.</p>
+    </footer>
+</body>
+
+</html>

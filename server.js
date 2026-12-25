@@ -9,6 +9,17 @@ const PORT = process.env.PORT || 3000;
 const DATA_DIR = path.join(__dirname, "data");
 const DATA_FILE = path.join(DATA_DIR, "mjerenja.json");
 const DOZVOLJENI_ENERGENTI = ["struja", "plin", "voda"];
+const FAKTORI_EMISIJE = {
+    struja: 0.5,
+    plin: 2.0,
+    voda: 0.001
+};
+
+const JEDINICE = {
+    struja: "kWh",
+    plin: "m3",
+    voda: "m3"
+};
 
 const zakljucavanja = new Map();
 
@@ -34,6 +45,10 @@ function izvrsiSekvencijalno(operacija) {
 }
 
 app.use(express.json());
+
+app.set("view engine", "ejs");
+app.set("views", path.join(__dirname, "views"));
+
 app.use("/css", express.static(path.join(__dirname, "css")));
 app.use("/js", express.static(path.join(__dirname, "js")));
 
@@ -195,6 +210,154 @@ async function snimiMjerenjaAtomicno(mjerenja) {
         throw err;
     }
 }
+
+function zaokruziNaDvijeDecimale(broj) {
+    return Math.round((broj + Number.EPSILON) * 100) / 100;
+}
+
+function formatirajDatumZaPrikaz(isoDatum) {
+    if (typeof isoDatum !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(isoDatum)) {
+        return isoDatum;
+    }
+
+    const [godina, mjesec, dan] = isoDatum.split("-");
+    return `${dan}.${mjesec}.${godina}.`;
+}
+
+function formatirajEnergent(energent) {
+    if (typeof energent !== "string" || energent.length === 0) {
+        return "";
+    }
+
+    return energent.charAt(0).toUpperCase() + energent.slice(1);
+}
+
+function pripremiPodatkeIzvjestaja(mjerenja) {
+    const ukupnaEmisija = zaokruziNaDvijeDecimale(
+        mjerenja.reduce((suma, m) => {
+            const faktor = FAKTORI_EMISIJE[m.energent] ?? 0;
+            return suma + m.kolicina * faktor;
+        }, 0)
+    );
+
+    const statistikaMapa = {};
+
+    mjerenja.forEach(m => {
+        if (!statistikaMapa[m.energent]) {
+            statistikaMapa[m.energent] = {
+                energent: m.energent,
+                jedinica: JEDINICE[m.energent] || "",
+                broj: 0,
+                ukupno: 0,
+                prosjek: 0,
+                min: m.kolicina,
+                max: m.kolicina
+            };
+        }
+
+        const stavka = statistikaMapa[m.energent];
+        stavka.broj++;
+        stavka.ukupno += m.kolicina;
+        stavka.min = Math.min(stavka.min, m.kolicina);
+        stavka.max = Math.max(stavka.max, m.kolicina);
+    });
+
+    const statistikaPoEnergentu = Object.values(statistikaMapa).map(stavka => ({
+        ...stavka,
+        prosjek: zaokruziNaDvijeDecimale(stavka.ukupno / stavka.broj),
+        ukupno: zaokruziNaDvijeDecimale(stavka.ukupno),
+        min: zaokruziNaDvijeDecimale(stavka.min),
+        max: zaokruziNaDvijeDecimale(stavka.max)
+    }));
+
+    const statistikaPoNazivu = {};
+    statistikaPoEnergentu.forEach(stavka => {
+        statistikaPoNazivu[stavka.energent] = stavka;
+    });
+
+    const brojIncidenata = mjerenja.filter(m => m.incident === true).length;
+
+    const sortiranaMjerenja = [...mjerenja].sort((a, b) => {
+        if (a.datum !== b.datum) {
+            return b.datum.localeCompare(a.datum);
+        }
+        return b.id - a.id;
+    });
+
+    const anomalije = [];
+    sortiranaMjerenja.forEach(m => {
+        const razlozi = [];
+        const stat = statistikaPoNazivu[m.energent];
+
+        if (m.incident === true) {
+            razlozi.push("incident");
+        }
+        if (stat && m.kolicina > 3 * stat.prosjek) {
+            razlozi.push("visoka_potrosnja");
+        }
+
+        if (razlozi.length > 0) {
+            anomalije.push({
+                id: m.id,
+                datum: m.datum,
+                energent: m.energent,
+                kolicina: m.kolicina,
+                jedinica: JEDINICE[m.energent] || "",
+                razlog: razlozi.join(", ")
+            });
+        }
+    });
+
+    return {
+        ukupnaEmisija,
+        statistikaPoEnergentu,
+        brojIncidenata,
+        sortiranaMjerenja,
+        anomalije
+    };
+}
+
+app.get("/", async (req, res) => {
+    try {
+        const mjerenja = await izvrsiSekvencijalno(() => ucitajMjerenja());
+        const izvjestaj = pripremiPodatkeIzvjestaja(mjerenja);
+        const usteda = zaokruziNaDvijeDecimale(izvjestaj.ukupnaEmisija * 0.20);
+        const status = izvjestaj.brojIncidenata > 0 ? "Kritično" : "Normalno";
+
+        return res.status(200).render("index", {
+            mjerenja,
+            ukupnaEmisija: izvjestaj.ukupnaEmisija,
+            usteda,
+            status,
+            faktoriEmisije: FAKTORI_EMISIJE,
+            jedinice: JEDINICE,
+            formatirajDatumZaPrikaz,
+            formatirajEnergent
+        });
+    } catch (err) {
+        console.error(err);
+        return res.status(500).send("Greška prilikom učitavanja početne stranice.");
+    }
+});
+
+app.get("/izvjestaj", async (req, res) => {
+    try {
+        const mjerenja = await izvrsiSekvencijalno(() => ucitajMjerenja());
+        const izvjestaj = pripremiPodatkeIzvjestaja(mjerenja);
+
+        return res.status(200).render("izvjestaj", {
+            ...izvjestaj,
+            ukupnoMjerenja: mjerenja.length,
+            faktoriEmisije: FAKTORI_EMISIJE,
+            jedinice: JEDINICE,
+            formatirajDatumZaPrikaz,
+            formatirajEnergent
+        });
+    } catch (err) {
+        console.error(err);
+        return res.status(500).send("Greška prilikom generisanja izvještaja.");
+    }
+});
 
 app.get("/api/mjerenja", async (req, res) => {
     try {
