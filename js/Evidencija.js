@@ -33,14 +33,28 @@ const Evidencija = (function () {
         let mjerenja = [];
         let brojacId = 1;
 
-        function generisiId() {
-            let id;
-            do {
-                id = `mjerenje-${brojacId++}`;
-            } while (mjerenja.some(m => m.id === id));
+                function generisiId() {
+            let maxId = 0;
 
-            return id;
+            mjerenja.forEach(m => {
+                const tekstId = String(m.id);
+                if (/^\d+$/.test(tekstId)) {
+                    const broj = Number(tekstId);
+                    if (Number.isSafeInteger(broj) && broj > maxId) {
+                        maxId = broj;
+                    }
+                }
+            });
+
+            let kandidat = Math.max(maxId + 1, brojacId);
+            while (mjerenja.some(m => String(m.id) === String(kandidat))) {
+                kandidat++;
+            }
+
+            brojacId = kandidat + 1;
+            return String(kandidat);
         }
+
 
         function normalizujNazivKolone(tekst) {
             const cisto = String(tekst || "")
@@ -302,11 +316,12 @@ const Evidencija = (function () {
                     return;
                 }
 
-                let id = red.dataset.id;
+                let id = red.dataset.id ? red.dataset.id.trim() : "";
 
-                if (!id || mjerenja.some(m => m.id === id)) {
+                if (!id || mjerenja.some(m => String(m.id) === id)) {
                     id = generisiId();
                 }
+
 
                 red.dataset.id = id;
 
@@ -427,15 +442,44 @@ const Evidencija = (function () {
                 .map(kopirajMjerenje);
         }
 
-        function dodajMjerenje(obj) {
+                function dodajMjerenje(obj) {
             const rezultat = validirajMjerenje(obj);
 
             if (!rezultat.uspjesno) {
                 return rezultat;
             }
 
+            let id;
+            if (obj.id !== undefined && obj.id !== null && String(obj.id).trim() !== "") {
+                if (
+                    (typeof obj.id === "number" && (!Number.isSafeInteger(obj.id) || obj.id < 1)) ||
+                    (typeof obj.id !== "number" && typeof obj.id !== "string")
+                ) {
+                    return {
+                        uspjesno: false,
+                        greske: [{
+                            polje: "id",
+                            poruka: "Neispravan ID mjerenja."
+                        }]
+                    };
+                }
+
+                id = String(obj.id).trim();
+                if (mjerenja.some(m => String(m.id) === id)) {
+                    return {
+                        uspjesno: false,
+                        greske: [{
+                            polje: "id",
+                            poruka: "Mjerenje sa tim ID-em već postoji."
+                        }]
+                    };
+                }
+            } else {
+                id = generisiId();
+            }
+
             const novoMjerenje = {
-                id: generisiId(),
+                id,
                 energent: obj.energent.trim().toLowerCase(),
                 kolicina: obj.kolicina,
                 datum: new Date(obj.datum.getTime()),
@@ -453,14 +497,20 @@ const Evidencija = (function () {
             };
         }
 
+
         function ukloniMjerenje(id) {
-            const indeks = mjerenja.findIndex(m => m.id === id);
+            if (id === undefined || id === null) {
+                return false;
+            }
+
+            const trazeniId = String(id);
+            const indeks = mjerenja.findIndex(m => String(m.id) === trazeniId);
 
             if (indeks === -1) {
                 return false;
             }
 
-            const red = Array.from(tbody.rows).find(r => r.dataset.id === id);
+            const red = Array.from(tbody.rows).find(r => r.dataset.id === trazeniId);
 
             if (!red) {
                 return false;
@@ -473,7 +523,18 @@ const Evidencija = (function () {
         }
 
         function azurirajMjerenje(id, izmjene) {
-            const postojece = mjerenja.find(m => m.id === id);
+            if (id === undefined || id === null) {
+                return {
+                    uspjesno: false,
+                    greske: [{
+                        polje: "id",
+                        poruka: "Mjerenje ne postoji."
+                    }]
+                };
+            }
+
+            const trazeniId = String(id);
+            const postojece = mjerenja.find(m => String(m.id) === trazeniId);
 
             if (!postojece) {
                 return {
@@ -517,7 +578,7 @@ const Evidencija = (function () {
                 incident: azurirano.incident
             };
 
-            const red = Array.from(tbody.rows).find(r => r.dataset.id === id);
+                        const red = Array.from(tbody.rows).find(r => r.dataset.id === trazeniId);
 
             if (!red) {
                 return {
@@ -531,7 +592,8 @@ const Evidencija = (function () {
 
             azurirajPrikaz(red, novoMjerenje);
 
-            const indeks = mjerenja.findIndex(m => m.id === id);
+            const indeks = mjerenja.findIndex(m => String(m.id) === trazeniId);
+
             mjerenja[indeks] = novoMjerenje;
 
             return {

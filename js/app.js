@@ -17,10 +17,35 @@
         poljeDatum.max = `${tekucaGodina}-12-31`;
     }
 
+    function dobaviUserId() {
+        const kljuc = "ecotrack_user_id";
+        try {
+            const sacuvani = Number(sessionStorage.getItem(kljuc));
+            if (Number.isSafeInteger(sacuvani) && sacuvani >= 1) {
+                return sacuvani;
+            }
+            const novi = Math.floor(Math.random() * 1000000) + 1;
+            sessionStorage.setItem(kljuc, String(novi));
+            return novi;
+        } catch {
+            return Math.floor(Math.random() * 1000000) + 1;
+        }
+    }
+
+    const USER_ID = dobaviUserId();
     const evidencija = Evidencija(tabela);
 
     function formatirajBroj(broj) {
         return broj.toFixed(2).replace(".", ",");
+    }
+
+    function parsirajISODatum(isoDatum) {
+        if (typeof isoDatum !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(isoDatum)) {
+            return new Date(NaN);
+        }
+
+        const [godina, mjesec, dan] = isoDatum.split("-").map(Number);
+        return new Date(godina, mjesec - 1, dan);
     }
 
     function azurirajKartice() {
@@ -64,6 +89,7 @@
     azurirajKartice();
 
     let slanjeUtoku = false;
+    const brisanjeUToku = new Set();
 
     forma.addEventListener("submit", function (event) {
         event.preventDefault();
@@ -74,74 +100,116 @@
 
         const energent = forma.elements["energent"].value;
         const kolicinaVrijednost = forma.elements["kolicina"].value.trim();
-        const kolicina = kolicinaVrijednost === "" ? NaN : Number(kolicinaVrijednost);
-
-        const vrijednostDatuma = forma.elements["datum"].value;
-        let datum = new Date(NaN);
-
-        if (/^\d{4}-\d{2}-\d{2}$/.test(vrijednostDatuma)) {
-            const [godina, mjesec, dan] = vrijednostDatuma.split("-").map(Number);
-            datum = new Date(godina, mjesec - 1, dan);
-        }
-
-        const incident = forma.elements["incident"].checked;
-
-        const rezultat = evidencija.dodajMjerenje({
-            energent,
-            kolicina,
-            datum,
-            incident
-        });
-
-        if (!rezultat.uspjesno) {
-            poruke.textContent = rezultat.greske
-                .map(greska => greska.poruka)
-                .join("\n");
-
-            const prvoPolje = forma.elements[rezultat.greske[0].polje];
-
-            if (prvoPolje && typeof prvoPolje.focus === "function") {
-                prvoPolje.focus();
-            }
-
-            return;
-        }
+        const kolicina = kolicinaVrijednost === ""
+            ? null
+            : Number(kolicinaVrijednost.replace(",", "."));
+        const datum = forma.elements["datum"].value.trim();
+        const incident = Boolean(forma.elements["incident"].checked);
 
         slanjeUtoku = true;
-        setTimeout(() => {
-            slanjeUtoku = false;
-        }, 300);
 
-        const svaMjerenja = evidencija.dajMjerenja();
-        const novoMjerenje = svaMjerenja[svaMjerenja.length - 1];
+        PoziviAjax.dodajMjerenje(
+            {
+                energent,
+                kolicina,
+                datum,
+                incident
+            },
+            function (status, odgovor) {
+                setTimeout(() => {
+                    slanjeUtoku = false;
+                }, 300);
 
-        const noviRed = Array.from(tbody.rows).find(
-            red => red.dataset.id === novoMjerenje.id
-        );
+                if (status === 400) {
+                    const greske = odgovor && Array.isArray(odgovor.greske)
+                        ? odgovor.greske
+                        : [];
 
-        if (noviRed) {
-            dodajDugmeZaBrisanje(noviRed);
-            noviRed.classList.add("--new");
+                    if (greske.length > 0) {
+                        poruke.textContent = greske
+                            .map(greska => greska.poruka)
+                            .join("\n");
 
-            setTimeout(() => {
-                noviRed.classList.remove("--new");
-            }, 2000);
-        }
+                        const prvoPolje = forma.elements[greske[0].polje];
+                        if (prvoPolje && typeof prvoPolje.focus === "function") {
+                            prvoPolje.focus();
+                        }
+                    } else {
+                        poruke.textContent = (odgovor && odgovor.message)
+                            ? odgovor.message
+                            : "Neispravan unos mjerenja.";
+                    }
 
-        azurirajKartice();
+                    return;
+                }
 
-        forma.reset();
+                if (status !== 200 || !odgovor || typeof odgovor !== "object") {
+                    poruke.textContent = (odgovor && odgovor.message)
+                        ? odgovor.message
+                        : "Greška prilikom spremanja mjerenja na server.";
+                    return;
+                }
 
-        poruke.textContent = "Mjerenje je uspješno dodano.";
+                const serverskoMjerenje = odgovor.mjerenje && typeof odgovor.mjerenje === "object"
+                    ? odgovor.mjerenje
+                    : null;
+                const idSaServera = odgovor.id !== undefined
+                    ? odgovor.id
+                    : (serverskoMjerenje ? serverskoMjerenje.id : undefined);
 
-        const dogadjaj = new CustomEvent("mjerenje:dodano", {
-            bubbles: true,
-            detail: {
-                mjerenje: novoMjerenje
+                if (idSaServera === undefined || idSaServera === null) {
+                    poruke.textContent = "Server nije vratio ID novog mjerenja.";
+                    return;
+                }
+
+                const rezultat = evidencija.dodajMjerenje({
+                    id: idSaServera,
+                    energent: serverskoMjerenje ? serverskoMjerenje.energent : energent,
+                    kolicina: serverskoMjerenje ? Number(serverskoMjerenje.kolicina) : kolicina,
+                    datum: parsirajISODatum(serverskoMjerenje ? serverskoMjerenje.datum : datum),
+                    incident: serverskoMjerenje ? serverskoMjerenje.incident : incident
+                });
+
+                if (!rezultat.uspjesno) {
+                    poruke.textContent = rezultat.greske
+                        .map(greska => greska.poruka)
+                        .join("\n");
+                    return;
+                }
+
+                const idString = String(idSaServera);
+                const svaMjerenja = evidencija.dajMjerenja();
+                const novoMjerenje = svaMjerenja.find(m => String(m.id) === idString)
+                    || svaMjerenja[svaMjerenja.length - 1];
+
+                const noviRed = Array.from(tbody.rows).find(
+                    red => red.dataset.id === idString
+                );
+
+                if (noviRed) {
+                    dodajDugmeZaBrisanje(noviRed);
+                    noviRed.classList.add("--new");
+
+                    setTimeout(() => {
+                        noviRed.classList.remove("--new");
+                    }, 2000);
+                }
+
+                azurirajKartice();
+                forma.reset();
+
+                poruke.textContent = "Mjerenje je uspješno dodano.";
+
+                const dogadjaj = new CustomEvent("mjerenje:dodano", {
+                    bubbles: true,
+                    detail: {
+                        mjerenje: novoMjerenje
+                    }
+                });
+
+                tabela.dispatchEvent(dogadjaj);
             }
-        });
-
-        tabela.dispatchEvent(dogadjaj);
+        );
     });
 
     tbody.addEventListener("click", function (event) {
@@ -154,25 +222,56 @@
         const red = dugme.closest("tr");
         const id = red.dataset.id;
 
-        const uspjesno = evidencija.ukloniMjerenje(id);
-
-        if (!uspjesno) {
-            poruke.textContent = "Mjerenje nije moguće obrisati.";
+        if (!id || brisanjeUToku.has(id)) {
             return;
         }
 
-        azurirajKartice();
+        const idZaApi = /^\d+$/.test(id) ? Number(id) : id;
+        brisanjeUToku.add(id);
+        dugme.disabled = true;
 
-        poruke.textContent = "Mjerenje je uspješno obrisano.";
-
-        const dogadjaj = new CustomEvent("mjerenje:uklonjeno", {
-            bubbles: true,
-            detail: {
-                id
+        PoziviAjax.zakljucajMjerenje(idZaApi, USER_ID, function (lockStatus, lockOdgovor) {
+            if (lockStatus !== 200) {
+                brisanjeUToku.delete(id);
+                dugme.disabled = false;
+                poruke.textContent = (lockOdgovor && lockOdgovor.message)
+                    ? lockOdgovor.message
+                    : "Mjerenje nije moguće zaključati za brisanje.";
+                return;
             }
-        });
 
-        tabela.dispatchEvent(dogadjaj);
+            PoziviAjax.obrisiMjerenje(idZaApi, USER_ID, function (deleteStatus, deleteOdgovor) {
+                if (deleteStatus !== 200) {
+                    PoziviAjax.otkljucajMjerenje(idZaApi, USER_ID, function () {});
+                    brisanjeUToku.delete(id);
+                    dugme.disabled = false;
+                    poruke.textContent = (deleteOdgovor && deleteOdgovor.message)
+                        ? deleteOdgovor.message
+                        : "Mjerenje nije moguće obrisati.";
+                    return;
+                }
+
+                brisanjeUToku.delete(id);
+
+                const uspjesno = evidencija.ukloniMjerenje(id);
+                if (!uspjesno) {
+                    poruke.textContent = "Mjerenje je obrisano na serveru, ali red nije pronađen u tabeli.";
+                    return;
+                }
+
+                azurirajKartice();
+                poruke.textContent = "Mjerenje je uspješno obrisano.";
+
+                const dogadjaj = new CustomEvent("mjerenje:uklonjeno", {
+                    bubbles: true,
+                    detail: {
+                        id
+                    }
+                });
+
+                tabela.dispatchEvent(dogadjaj);
+            });
+        });
     });
 
     if (dugmeIzveziCsv) {
