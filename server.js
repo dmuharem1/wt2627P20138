@@ -12,6 +12,19 @@ const DOZVOLJENI_ENERGENTI = ["struja", "plin", "voda"];
 
 const zakljucavanja = new Map();
 
+function validanUserId(userId) {
+    return Number.isSafeInteger(userId) && userId >= 1;
+}
+
+function oslobodiLockKorisnika(userId, zadrziId = null) {
+    for (const [zakljucaniId, vlasnik] of zakljucavanja.entries()) {
+        if (vlasnik === userId && zakljucaniId !== zadrziId) {
+            zakljucavanja.delete(zakljucaniId);
+        }
+    }
+}
+
+
 let redOperacija = Promise.resolve();
 
 function izvrsiSekvencijalno(operacija) {
@@ -407,6 +420,107 @@ app.delete("/api/mjerenja/:id", async (req, res) => {
     } catch (err) {
         console.error(err);
         return res.status(500).json({ message: "Greška prilikom brisanja mjerenja." });
+    }
+});
+
+app.post("/api/mjerenja/:id/lock", async (req, res) => {
+    try {
+        const id = parsirajId(req.params.id);
+        if (id === null) {
+            return res.status(404).json({ message: "Mjerenje ne postoji!" });
+        }
+
+        const tijelo = req.body && typeof req.body === "object" ? req.body : {};
+        const { userId } = tijelo;
+
+        if (!validanUserId(userId)) {
+            return res.status(400).json({
+                greske: [{ polje: "userId", poruka: "userId mora biti pozitivan cijeli broj." }]
+            });
+        }
+
+        const rezultat = await izvrsiSekvencijalno(async () => {
+            const mjerenja = await ucitajMjerenja();
+            const postoji = mjerenja.some(m => m.id === id);
+
+            if (!postoji) {
+                return {
+                    status: 404,
+                    tijelo: { message: "Mjerenje ne postoji!" }
+                };
+            }
+
+            const vlasnik = zakljucavanja.get(id);
+            if (vlasnik !== undefined && vlasnik !== userId) {
+                return {
+                    status: 409,
+                    tijelo: { message: "Mjerenje je vec zakljucano!" }
+                };
+            }
+
+            oslobodiLockKorisnika(userId, id);
+            zakljucavanja.set(id, userId);
+
+            return {
+                status: 200,
+                tijelo: { message: "Mjerenje je uspjesno zakljucano!" }
+            };
+        });
+
+        return res.status(rezultat.status).json(rezultat.tijelo);
+    } catch (err) {
+        console.error(err);
+        return res.status(500).json({ message: "Greška prilikom zaključavanja mjerenja." });
+    }
+});
+
+app.delete("/api/mjerenja/:id/lock", async (req, res) => {
+    try {
+        const id = parsirajId(req.params.id);
+        if (id === null) {
+            return res.status(404).json({ message: "Mjerenje ne postoji!" });
+        }
+
+        const tijelo = req.body && typeof req.body === "object" ? req.body : {};
+        const { userId } = tijelo;
+
+        if (!validanUserId(userId)) {
+            return res.status(400).json({
+                greske: [{ polje: "userId", poruka: "userId mora biti pozitivan cijeli broj." }]
+            });
+        }
+
+        const rezultat = await izvrsiSekvencijalno(async () => {
+            const mjerenja = await ucitajMjerenja();
+            const postoji = mjerenja.some(m => m.id === id);
+
+            if (!postoji) {
+                return {
+                    status: 404,
+                    tijelo: { message: "Mjerenje ne postoji!" }
+                };
+            }
+
+            const vlasnik = zakljucavanja.get(id);
+            if (vlasnik === undefined || vlasnik !== userId) {
+                return {
+                    status: 403,
+                    tijelo: { message: "Niste vlasnik zakljucavanja!" }
+                };
+            }
+
+            zakljucavanja.delete(id);
+
+            return {
+                status: 200,
+                tijelo: { message: "Mjerenje je uspjesno otkljucano!" }
+            };
+        });
+
+        return res.status(rezultat.status).json(rezultat.tijelo);
+    } catch (err) {
+        console.error(err);
+        return res.status(500).json({ message: "Greška prilikom otključavanja mjerenja." });
     }
 });
 
